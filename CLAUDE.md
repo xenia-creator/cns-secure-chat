@@ -10,6 +10,7 @@ We must be able to explain every line in a viva. So:
 3. Mark crypto and protocol lines with a comment explaining the concept in plain words.
 4. After each step: stop, summarize what you built, explain the concepts used in simple terms, and tell us how to test it. Wait for our go-ahead before the next step.
 5. Project uses a venv at .venv (already set up and activated). Never install globally. If a new package is needed, tell us, we install it in .venv and update requirements.txt. Don't create folders or venvs yourself.
+6. Commit at the end of each session, not after each step. Steps within a session stay uncommitted until then.
 
 ## Stack
 Python 3, socket, threading, `cryptography` library, FastAPI + uvicorn + WebSocket (dashboard), Tkinter (GUIs).
@@ -17,6 +18,8 @@ Python 3, socket, threading, `cryptography` library, FastAPI + uvicorn + WebSock
 ## Files
 common.py      framing, packet format, crypto helpers
 server.py      threaded TCP server + dashboard events
+secure_client.py  SecureClient: client network layer (handshake, send, ACK/retransmit threads), reused by GUI
+test_client.py temporary terminal client (uses SecureClient)
 client_gui.py  Tkinter chat client
 mitm_proxy.py  attacker relay with sniff / tamper / drop
 dashboard.html live server view
@@ -39,4 +42,5 @@ Types: HELLO, KEY_EXCHANGE, MSG, ACK, NACK, BYE
 4. Duplicate seq on server = drop silently but re-ACK.
 
 ## Ports
-Server 5000, dashboard 8000, MITM proxy 6000 (forwards to 5000).
+Server 5050, dashboard 8000, MITM proxy 6060 (forwards to 5050).
+Avoid 5000 (macOS AirPlay Receiver) and 6000 (X11 on Macs).
