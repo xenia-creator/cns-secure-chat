@@ -188,16 +188,18 @@ class SecureClient:
         with self.send_lock:
             send_packet(self.sock, data)
 
-    def _transmit(self, seq, text, test_mode=None):
-        """Encrypt `text` as MSG `seq` with a FRESH nonce and send it."""
-        # aad "MSG:<seq>" ties the seq to the ciphertext: changing it breaks the tag.
-        nonce, ct = aes_encrypt(self.session_key, text.encode("utf-8"), make_aad(MSG, seq))
+    def _transmit(self, seq, text, test_mode=None, retry=0):
+        """Encrypt `text` as MSG `seq` with a FRESH nonce and send it.
+        retry = 0 on the first send, n on the nth retransmission (shown to the server)."""
+        # aad "MSG:<seq>:<retry>" ties both header numbers to the ciphertext:
+        # changing either one breaks the tag.
+        nonce, ct = aes_encrypt(self.session_key, text.encode("utf-8"), make_aad(MSG, seq, retry))
         header_seq = seq
         if test_mode == "tamper":
             ct = bytes([ct[0] ^ 0x01]) + ct[1:]      # flip 1 bit, like an attacker on the wire
         if test_mode == "badseq":
             header_seq = seq + 100                    # header lies about the seq
-        packet = build_packet(MSG, seq=header_seq, nonce=nonce, payload=ct)
+        packet = build_packet(MSG, seq=header_seq, nonce=nonce, payload=ct, retry=retry)
 
         self._send_raw(packet)
         note = f" [TEST {test_mode}]" if test_mode else ""
@@ -235,7 +237,7 @@ class SecureClient:
         self._emit("retransmit", seq,
                    f"{reason}: resending seq={seq} (retry {retries}/{MAX_RETRIES}, fresh nonce)")
         try:
-            self._transmit(seq, text)
+            self._transmit(seq, text, retry=retries)
         except OSError as e:
             self._emit("error", seq, f"resend of seq={seq} failed: {e}")
 

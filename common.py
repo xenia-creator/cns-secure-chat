@@ -87,8 +87,10 @@ def recv_packet(sock):
 # ---------------------------------------------------------------------------
 # One packet (after the 4 byte length) looks like:
 #
-#     {"type": "MSG", "seq": 7, "nonce": "base64..."} | <payload bytes>
-#     \_______________ JSON header _______________/   \___ ciphertext ___/
+#     {"type": "MSG", "seq": 7, "retry": 0, "nonce": "base64..."} | <payload bytes>
+#     \____________________ JSON header ____________________/   \___ ciphertext ___/
+#
+# retry = 0 for the first send of a message, n for its nth retransmission.
 #
 # The header is readable JSON so it is easy to debug and to show in the demo.
 # The payload is raw bytes (usually ciphertext). We split on the FIRST "|":
@@ -105,12 +107,13 @@ def b64d(text):
     return base64.b64decode(text.encode("ascii"), validate=True)
 
 
-def build_packet(ptype, seq=0, nonce=None, payload=b""):
+def build_packet(ptype, seq=0, nonce=None, payload=b"", retry=0):
     """Build packet bytes from a type, sequence number, nonce and payload.
     WHY: one place that decides the layout, so every sender is consistent."""
     header = {
         "type": ptype,
         "seq": seq,
+        "retry": retry,
         "nonce": b64e(nonce) if nonce else "",
     }
     header_bytes = json.dumps(header).encode("utf-8")
@@ -135,6 +138,9 @@ def parse_packet(data):
         raise ValueError(f"malformed packet: unknown type {header.get('type')!r}")
     if not isinstance(header.get("seq"), int) or header["seq"] < 0:
         raise ValueError("malformed packet: bad seq")
+    if not isinstance(header.get("retry", 0), int) or header.get("retry", 0) < 0:
+        raise ValueError("malformed packet: bad retry")
+    header.setdefault("retry", 0)
 
     try:
         nonce = b64d(header.get("nonce", "")) if header.get("nonce") else b""
@@ -230,10 +236,15 @@ def aes_decrypt(key, nonce, ciphertext, aad=None):
     return AESGCM(key).decrypt(nonce, ciphertext, aad)
 
 
-def make_aad(ptype, seq):
-    """Build the associated data for a packet from its type and seq.
-    WHY: sender and receiver must build the exact same aad, so one helper does it."""
-    return f"{ptype}:{seq}".encode("utf-8")
+def make_aad(ptype, seq, retry=None):
+    """Build the associated data from the readable header fields: "TYPE:seq",
+    or "TYPE:seq:retry" for MSG packets (e.g. "MSG:3:1").
+    WHY: every header field must be inside the aad, so an attacker who edits
+    any of them (seq or retry) breaks the tag. Sender and receiver must build
+    the exact same aad, so one helper does it."""
+    if retry is None:
+        return f"{ptype}:{seq}".encode("utf-8")
+    return f"{ptype}:{seq}:{retry}".encode("utf-8")
 
 
 # ---------------------------------------------------------------------------

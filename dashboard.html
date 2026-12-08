@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<!--
+  dashboard.html - live view of the chat server.
+  Served by server.py at http://127.0.0.1:8000 . It opens a WebSocket to /ws
+  and receives every server event as JSON:
+    {time, client, kind, text, dir?, ptype?, seq?, plaintext?, retransmit?,
+     scheme?, nonce?, aad?, ciphertext?, ct_len?, tag?}
+  Plain HTML + CSS + JS, no frameworks, no external files (works offline).
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>cns-secure-chat · dashboard</title>
+  <style>
+    /* ---- Palette. Status colors are the only saturated colors on the page. */
+    :root {
+      --bg: #0d0f12;
+      --surface: #14171c;
+      --border: #23272e;
+      --text: #d4d7dc;
+      --muted: #7a808a;
+      --handshake: #58a6ff;
+      --ack: #3fb950;
+      --nack: #f85149;        /* also TAMPER */
+      --retransmit: #d29922;
+      --gray: #7a808a;        /* DUP, DISCONNECT */
+      --font: "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 12px/1.5 var(--font);
+      display: flex;
+      flex-direction: column;   /* header, filters, then the two columns fill the rest */
+    }
+
+    /* ---- Header line */
+    .topbar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .brand { font-weight: 700; color: var(--text); }
+    .sep { color: var(--border); }
+    .topbar .meta { color: var(--muted); }
+    .live-dot {
+      display: inline-block; width: 7px; height: 7px; margin-right: 6px;
+      background: var(--gray); vertical-align: 1px;
+    }
+    .live-dot.on { background: var(--ack); }
+
+    /* ---- Filter chips */
+    .filters { display: flex; gap: 8px; padding: 12px 20px; border-bottom: 1px solid var(--border); }
+    .chip {
+      --c: var(--muted);                     /* each chip sets its own status color */
+      font: inherit; font-size: 11px; letter-spacing: 0.04em;
+      color: var(--c);
+      background: color-mix(in srgb, var(--c) 8%, transparent);
+      border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
+      padding: 3px 9px; cursor: pointer;
+    }
+    .chip:hover { background: color-mix(in srgb, var(--c) 14%, transparent); }
+    .chip.active {
+      background: color-mix(in srgb, var(--c) 18%, transparent);
+      border-color: var(--c);
+    }
+    .chip .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; background: var(--c); vertical-align: 1px; }
+    .chip .count { margin-left: 6px; color: var(--text); opacity: 0.7; }
+    .chip[data-cat="ALL"], .chip[data-cat="MSG"] { --c: var(--text); }
+    .chip[data-cat="ALL"] .dot { display: none; }
+    .chip[data-cat="HANDSHAKE"] { --c: var(--handshake); }
+    .chip[data-cat="ACK"] { --c: var(--ack); }
+    .chip[data-cat="NACK"], .chip[data-cat="TAMPER"] { --c: var(--nack); }
+    .chip[data-cat="DUP"] { --c: var(--gray); }
+
+    /* ---- Two columns: clients (narrow) + log (rest) */
+    .layout { flex: 1; display: flex; min-height: 0; }   /* min-height 0 lets children scroll */
+    .clients-pane {
+      width: 230px; flex-shrink: 0;
+      padding: 16px 20px;
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+    }
+    .log-pane { flex: 1; overflow: auto; }
+
+    .pane-title {
+      margin: 0 0 14px; font-size: 10.5px; font-weight: 500;
+      letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted);
+    }
+    .clients-list { list-style: none; margin: 0; padding: 0; }
+    .client { margin-bottom: 18px; }      /* whitespace separates clients, no boxes */
+    .client-name { color: var(--text); font-weight: 700; }
+    .client-name.unknown { color: var(--muted); font-weight: 400; }
+    .client-line { color: var(--muted); }
+    .client-state { color: var(--handshake); }
+    .client-state.secure { color: var(--ack); }
+    .clients-empty { color: var(--muted); }
+
+    /* ---- Log table */
+    .log-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .log-table th {
+      position: sticky; top: 0; z-index: 1;
+      background: var(--bg);
+      text-align: left; font-weight: 500; font-size: 10.5px;
+      letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted);
+      padding: 10px 12px; border-bottom: 1px solid var(--border);
+    }
+    .log-table td {
+      padding: 6px 12px; border-bottom: 1px solid var(--border);
+      vertical-align: top; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .col-time { width: 112px; }
+    .col-client { width: 110px; }
+    .col-type { width: 120px; }
+    .col-seq { width: 52px; }
+    .col-ct { width: 32%; }
+    .cell-time, .cell-seq { color: var(--muted); }
+    .cell-ct { color: var(--muted); }
+    .cell-pt { color: var(--text); }
+    .cell-client .cid { color: var(--muted); }
+
+    .row { cursor: default; }
+    .row.expandable { cursor: pointer; }
+    .row.expandable:hover td { background: var(--surface); }
+    .entry.open .row td { background: var(--surface); }
+
+    /* Faint tints: red for integrity problems, amber for retransmissions */
+    .entry.kind-tamper .row td, .entry.kind-nack .row td { background: color-mix(in srgb, var(--nack) 7%, transparent); }
+    .entry.retransmit .row td { background: color-mix(in srgb, var(--retransmit) 7%, transparent); }
+
+    /* Type badge: colored text + thin colored border, no fill beyond a faint tint */
+    .badge {
+      --c: var(--text);
+      display: inline-block; padding: 0 6px; font-size: 10.5px; letter-spacing: 0.04em;
+      color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent);
+      background: color-mix(in srgb, var(--c) 8%, transparent);
+    }
+    .badge.t-handshake { --c: var(--handshake); }
+    .badge.t-ack { --c: var(--ack); }
+    .badge.t-nack, .badge.t-tamper { --c: var(--nack); }
+    .badge.t-retransmit { --c: var(--retransmit); }
+    .badge.t-dup, .badge.t-bye { --c: var(--gray); }
+
+    /* Non-packet events: one quiet line */
+    .row.quiet td { color: var(--muted); padding-top: 4px; padding-bottom: 4px; }
+    .row.quiet .cell-event { font-style: italic; }
+    .entry.kind-error .cell-event { color: var(--nack); font-style: normal; }
+    .entry.kind-disconnect .cell-event, .entry.kind-shutdown .cell-event { color: var(--gray); }
+
+    /* Expanded details */
+    /* Left padding = TIME + CLIENT column widths + cell padding, so labels sit under
+       TYPE and values under CIPHERTEXT (TYPE + SEQ = 172px = 156px + 16px gap). */
+    .detail td { background: var(--surface); padding: 12px 12px 16px 234px; white-space: normal; }
+    .detail-grid { display: grid; grid-template-columns: 156px 1fr; gap: 6px 16px; }
+    .detail-label { color: var(--muted); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; padding-top: 1px; }
+    .detail-value { word-break: break-all; color: var(--text); }
+    .detail-value .hex-body { color: var(--muted); }
+    .detail-value .hex-tag { color: var(--text); }
+    .detail-note { color: var(--muted); }
+    .entry.kind-tamper .detail-note { color: var(--nack); }
+    .entry.retransmit .detail-note { color: var(--retransmit); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">&gt;_ cns-secure-chat</span>
+    <span class="sep">·</span>
+    <span class="meta" id="server-addr">…</span>
+    <span class="sep">·</span>
+    <span class="meta" id="client-count">0 clients</span>
+    <span class="sep">·</span>
+    <span class="meta"><span class="live-dot" id="live-dot"></span><span id="live-text">connecting</span></span>
+  </header>
+
+  <nav class="filters" id="filters">
+    <!-- One chip per category. data-cat matches categoryOf() below. -->
+    <button class="chip active" data-cat="ALL"><span class="dot"></span>ALL<span class="count">0</span></button>
+    <button class="chip" data-cat="HANDSHAKE"><span class="dot"></span>HANDSHAKE<span class="count">0</span></button>
+    <button class="chip" data-cat="MSG"><span class="dot"></span>MSG<span class="count">0</span></button>
+    <button class="chip" data-cat="ACK"><span class="dot"></span>ACK<span class="count">0</span></button>
+    <button class="chip" data-cat="NACK"><span class="dot"></span>NACK<span class="count">0</span></button>
+    <button class="chip" data-cat="TAMPER"><span class="dot"></span>TAMPER<span class="count">0</span></button>
+    <button class="chip" data-cat="DUP"><span class="dot"></span>DUP<span class="count">0</span></button>
+  </nav>
+
+  <div class="layout">
+    <aside class="clients-pane">
+      <h2 class="pane-title">Connected clients</h2>
+      <ul class="clients-list" id="clients-list"></ul>
+    </aside>
+
+    <main class="log-pane">
+      <!-- Each event is its own <tbody> (main row + optional detail row),
+           so filtering and expanding work on whole events. -->
+      <table class="log-table" id="log-table">
+        <colgroup>
+          <col class="col-time"><col class="col-client"><col class="col-type">
+          <col class="col-seq"><col class="col-ct"><col class="col-pt">
+        </colgroup>
+        <thead>
+          <tr><th>Time</th><th>Client</th><th>Type</th><th>Seq</th><th>Ciphertext</th><th>Plaintext</th></tr>
+        </thead>
+      </table>
+    </main>
+  </div>
+
+  <script>
+    const MAX_ENTRIES = 500;   // keep the page light: drop the oldest events after this
+    const CATEGORIES = ["HANDSHAKE", "MSG", "ACK", "NACK", "TAMPER", "DUP"];
+
+    // client id -> {addr, state, msgs, name}. Rebuilt from events, corrected by "snapshot".
+    const clients = new Map();
+    const names = new Map();    // client id -> name; kept after disconnect so the last rows keep it
+    const counts = {};          // category -> number of events seen
+    let activeFilter = "ALL";
+
+    // Create an element with a class and text. textContent (never innerHTML)
+    // so a chat message containing "<script>" is shown as text, not run.
+    function el(tag, className, text) {
+      const e = document.createElement(tag);
+      if (className) e.className = className;
+      if (text !== undefined && text !== null) e.textContent = String(text);
+      return e;
+    }
+
+    // Which filter chip an event belongs to (null = only visible under ALL).
+    function categoryOf(ev) {
+      const map = {handshake: "HANDSHAKE", msg: "MSG", ack: "ACK", nack: "NACK", tamper: "TAMPER", dup: "DUP"};
+      return map[ev.kind] || null;
+    }
+
+    // Packet events get a full row; everything else is a quiet one-line row.
+    function isPacket(ev) {
+      return ["handshake", "msg", "dup", "ack", "tamper", "nack", "bye"].includes(ev.kind);
+    }
+
+    // Text and color class of the TYPE badge.
+    function badgeFor(ev) {
+      if (ev.kind === "handshake") return [ev.ptype, "t-handshake"];
+      if (ev.kind === "msg" && ev.retransmit) return ["RETRANSMIT", "t-retransmit"];
+      if (ev.kind === "tamper") return ["TAMPER", "t-tamper"];
+      return [ev.kind.toUpperCase(), "t-" + ev.kind];
+    }
+
+    // The GUI sends "<name>: <text>", so the server never knows names; we read
+    // them out of the decrypted text here, for display only.
+    function learnName(ev) {
+      if (ev.kind !== "msg" || !clients.has(ev.client)) return;
+      const m = /^([^:\n]{1,24}): /.exec(ev.plaintext || "");
+      if (m && clients.get(ev.client).name !== m[1]) {
+        clients.get(ev.client).name = m[1];
+        names.set(ev.client, m[1]);
+        backfillName(ev.client, m[1]);
+      }
+    }
+
+    // ---------------------------------------------------------------- clients
+
+    function renderClients() {
+      const list = document.getElementById("clients-list");
+      list.replaceChildren();
+      if (clients.size === 0) list.append(el("li", "clients-empty", "no clients"));
+      for (const [id, c] of clients) {
+        const li = el("li", "client");
+        li.append(
+          el("div", "client-name" + (c.name ? "" : " unknown"), c.name || "(no name yet)"),
+          el("div", "client-line", `#${id} · ${c.addr}`),
+          el("div", "client-state" + (c.state === "secure" ? " secure" : ""),
+             c.state === "secure" ? "secure · AES-256-GCM" : "handshaking"),
+          el("div", "client-line", `${c.msgs} message${c.msgs === 1 ? "" : "s"}`),
+        );
+        list.append(li);
+      }
+      const n = clients.size;
+      document.getElementById("client-count").textContent = `${n} client${n === 1 ? "" : "s"}`;
+    }
+
+    // Keep the clients map in step with what happened.
+    function updateClients(ev) {
+      const id = ev.client;
+      if (ev.kind === "snapshot") {
+        // Authoritative list from the server: drop stale entries, add missing ones.
+        const live = new Set(ev.clients.map(c => c.client));
+        for (const old of [...clients.keys()]) if (!live.has(old)) clients.delete(old);
+        for (const c of ev.clients) {
+          const known = clients.get(c.client) || {msgs: 0, name: null};
+          clients.set(c.client, {addr: c.addr, state: c.secure ? "secure" : "handshaking",
+                                 msgs: known.msgs, name: known.name});
+        }
+      } else if (ev.kind === "connect") {
+        clients.set(id, {addr: ev.addr, state: "handshaking", msgs: 0, name: null});
+      } else if (ev.kind === "secure" && clients.has(id)) {
+        clients.get(id).state = "secure";
+      } else if (ev.kind === "msg" && clients.has(id)) {
+        clients.get(id).msgs += 1;
+        learnName(ev);
+      } else if (ev.kind === "disconnect") {
+        clients.delete(id);
+      } else if (ev.kind === "shutdown") {
+        clients.clear();
+      } else {
+        return;   // nothing changed
+      }
+      renderClients();
+    }
+
+    // ---------------------------------------------------------------- log rows
+
+    // "#2 bob" if we know the name, else "#2".
+    function clientCell(ev) {
+      const td = el("td", "cell-client");
+      if (!ev.client) { td.textContent = "server"; td.style.color = "var(--muted)"; return td; }
+      const name = names.get(ev.client);
+      td.dataset.client = ev.client;
+      td.append(el("span", "cid", "#" + ev.client), el("span", "cname", name ? " " + name : ""));
+      return td;
+    }
+
+    // A client's name is only learned from its first message, so fill it into
+    // that client's earlier rows too (handshake etc.).
+    function backfillName(id, name) {
+      for (const span of document.querySelectorAll(`.cell-client[data-client="${id}"] .cname`)) {
+        span.textContent = " " + name;
+      }
+    }
+
+    // Ciphertext for the table cell. CSS (text-overflow: ellipsis) cuts it to the
+    // column width; 160 hex chars is more than any column shows. Full hex is in the expanded row.
+    function shortHex(hex) {
+      return hex ? hex.slice(0, 160) : "";
+    }
+
+    // Build the expanded details: each crypto piece, labeled.
+    function buildDetail(ev) {
+      const grid = el("div", "detail-grid");
+      const add = (label, value) => {
+        grid.append(el("div", "detail-label", label));
+        const v = value instanceof Node ? value : el("div", "detail-value", value);
+        if (value instanceof Node) v.classList.add("detail-value");
+        grid.append(v);
+      };
+      add("Scheme", ev.scheme);
+      if (ev.nonce) add("Nonce (12 B)", ev.nonce);
+      if (ev.retry !== undefined) add("Retry", ev.retry);
+      if (ev.aad) add("AAD", ev.aad + "   (not sent; rebuilt from header and checked by the tag)");
+      if (ev.tag) {
+        // Show the ciphertext with its last 16 bytes (the tag) highlighted.
+        const full = el("div");
+        const truncated = ev.ciphertext.includes("...");
+        if (truncated) {
+          full.append(el("span", "hex-body", ev.ciphertext));
+        } else {
+          full.append(el("span", "hex-body", ev.ciphertext.slice(0, -32)),
+                      el("span", "hex-tag", ev.ciphertext.slice(-32)));
+        }
+        add(`Ciphertext (${ev.ct_len} B)`, full);
+        add("GCM tag (last 16 B)", ev.tag);
+      } else if (ev.ciphertext) {
+        add(`RSA ciphertext (${ev.ct_len} B)`, ev.ciphertext);
+      }
+      add("Plaintext", ev.plaintext);
+      if (ev.kind === "tamper") add("Note", "Tag did not match: packet rejected, NACK sent.");
+      if (ev.retransmit) add("Note", `Retransmission ${ev.retry} (retry field in header, authenticated via AAD).`);
+      if (ev.kind === "dup") add("Note", "Seq already delivered: not shown again, ACKed again.");
+      // Notes get their own color class.
+      for (let i = 0; i < grid.children.length; i += 2) {
+        if (grid.children[i].textContent === "Note") grid.children[i + 1].classList.add("detail-note");
+      }
+      const tr = el("tr", "detail");
+      const td = el("td");
+      td.colSpan = 6;
+      td.append(grid);
+      tr.append(td);
+      return tr;
+    }
+
+    // Click a packet row: show or hide its details (built on first click).
+    function toggle(entry, ev) {
+      if (!entry.detailRow) {
+        entry.detailRow = buildDetail(ev);
+        entry.append(entry.detailRow);
+      }
+      entry.classList.toggle("open");
+      entry.detailRow.hidden = !entry.classList.contains("open");
+    }
+
+    function addEntry(ev) {
+      const entry = el("tbody", "entry kind-" + ev.kind + (ev.retransmit ? " retransmit" : ""));
+      entry.dataset.cat = categoryOf(ev) || "";
+      const tr = el("tr", "row");
+
+      if (isPacket(ev)) {
+        const [label, cls] = badgeFor(ev);
+        const typeCell = el("td", "cell-type");
+        typeCell.append(el("span", "badge " + cls, label));
+        tr.append(
+          el("td", "cell-time", ev.time),
+          clientCell(ev),
+          typeCell,
+          el("td", "cell-seq", ev.seq ?? ""),
+          el("td", "cell-ct", shortHex(ev.ciphertext)),
+          el("td", "cell-pt", ev.plaintext),
+        );
+        if (ev.ciphertext) {
+          tr.classList.add("expandable");
+          tr.title = "click for nonce, AAD, tag";
+          tr.addEventListener("click", () => toggle(entry, ev));
+        }
+      } else {
+        tr.classList.add("quiet");
+        const text = el("td", "cell-event", ev.text);
+        text.colSpan = 4;
+        tr.append(el("td", "cell-time", ev.time), clientCell(ev), text);
+      }
+
+      entry.append(tr);
+      entry.hidden = !matchesFilter(entry);
+      // Newest on top: insert right after <thead>.
+      const table = document.getElementById("log-table");
+      table.insertBefore(entry, table.tHead.nextSibling);
+      const entries = table.tBodies;
+      if (entries.length > MAX_ENTRIES) entries[entries.length - 1].remove();
+    }
+
+    // ---------------------------------------------------------------- filters
+
+    function matchesFilter(entry) {
+      return activeFilter === "ALL" || entry.dataset.cat === activeFilter;
+    }
+
+    function applyFilter() {
+      for (const entry of document.getElementById("log-table").tBodies) entry.hidden = !matchesFilter(entry);
+      for (const chip of document.querySelectorAll(".chip")) {
+        chip.classList.toggle("active", chip.dataset.cat === activeFilter);
+      }
+    }
+
+    function renderCounts() {
+      for (const chip of document.querySelectorAll(".chip")) {
+        chip.querySelector(".count").textContent = counts[chip.dataset.cat] || 0;
+      }
+    }
+
+    function countEvent(ev) {
+      counts.ALL = (counts.ALL || 0) + 1;
+      const cat = categoryOf(ev);
+      if (cat) counts[cat] = (counts[cat] || 0) + 1;
+      renderCounts();
+    }
+
+    document.getElementById("filters").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip");
+      if (!chip) return;
+      activeFilter = chip.dataset.cat;
+      applyFilter();
+    });
+
+    // ---------------------------------------------------------------- feed
+
+    function handleEvent(ev) {
+      if (ev.kind === "snapshot") {
+        if (ev.server) document.getElementById("server-addr").textContent = ev.server;
+        updateClients(ev);
+        return;
+      }
+      updateClients(ev);    // first, so a new name already shows in this row
+      addEntry(ev);
+      countEvent(ev);
+    }
+
+    // The server replays recent history on every (re)connect, so start empty.
+    function resetView() {
+      clients.clear();
+      names.clear();
+      for (const k of Object.keys(counts)) delete counts[k];
+      for (const entry of [...document.getElementById("log-table").tBodies]) entry.remove();
+      renderClients();
+      renderCounts();
+    }
+
+    function setLive(on) {
+      document.getElementById("live-dot").classList.toggle("on", on);
+      document.getElementById("live-text").textContent = on ? "live" : "reconnecting";
+    }
+
+    // Open the WebSocket. If it drops (server restarted), retry every 2 s.
+    function connect() {
+      const ws = new WebSocket(`ws://${location.host}/ws`);
+      ws.onopen = () => { setLive(true); resetView(); };
+      ws.onmessage = (msg) => handleEvent(JSON.parse(msg.data));
+      ws.onclose = () => { setLive(false); setTimeout(connect, 2000); };
+    }
+
+    renderClients();
+    connect();
+  </script>
+</body>
+</html>

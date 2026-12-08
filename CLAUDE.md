@@ -32,7 +32,8 @@ README.md      architecture, protocol spec, demo script
 4. All later MSG and ACK packets use AES-GCM with a fresh 12 byte nonce per packet.
 
 ## Packet format
-[4 byte big-endian length][JSON header {type, seq, nonce}]["|" separator or length-split][ciphertext]
+[4 byte big-endian length][JSON header {type, seq, retry, nonce}]["|" separator or length-split][ciphertext]
+MSG AAD = "MSG:seq:retry" (retry 0 = first send, n = nth resend); ACK/NACK AAD = "TYPE:seq".
 Types: HELLO, KEY_EXCHANGE, MSG, ACK, NACK, BYE
 
 ## Reliability rules
