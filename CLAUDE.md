@@ -10,7 +10,7 @@ We must be able to explain every line in a viva. So:
 3. Mark crypto and protocol lines with a comment explaining the concept in plain words.
 4. After each step: stop, summarize what you built, explain the concepts used in simple terms, and tell us how to test it. Wait for our go-ahead before the next step.
 5. Project uses a venv at .venv (already set up and activated). Never install globally. If a new package is needed, tell us, we install it in .venv and update requirements.txt. Don't create folders or venvs yourself.
-6. Commit at the end of each session, not after each step. Steps within a session stay uncommitted until then.
+6. Never commit or push, the user handles all git.
 
 ## Stack
 Python 3, socket, threading, `cryptography` library, FastAPI + uvicorn + WebSocket (dashboard), Tkinter (GUIs).

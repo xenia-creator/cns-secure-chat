@@ -17,7 +17,7 @@ Threads (the important part):
 
 Run:  python client_gui.py
       python client_gui.py --name alice --connect          fill in and connect at once
-      python client_gui.py --port 6060                     go through the MITM proxy (later)
+      python client_gui.py --port 6060                     go through the MITM proxy
 
 Demo commands in the message box (same as test_client.py):
   /tamper <text>   first copy has a flipped bit   -> NACK -> resent
@@ -70,6 +70,115 @@ def pick_font_family(root):
     return "TkFixedFont"
 
 
+def apply_style(root, f):
+    """Replace ttk's native look with our own. Shared with mitm_proxy.py.
+    WHY "clam": macOS's native theme ignores colors on buttons; clam is a
+    plain theme where every color and border can be overridden."""
+    style = ttk.Style(root)
+    style.theme_use("clam")
+
+    style.configure(".", font=(f, 11), background=PANEL_BG, foreground=TEXT)
+    style.configure("Panel.TFrame", background=PANEL_BG)
+
+    style.configure("Title.TLabel", font=(f, 24, "bold"), foreground=BLACK, background=PANEL_BG)
+    style.configure("Subtitle.TLabel", font=(f, 11), foreground=MUTED, background=PANEL_BG)
+    style.configure("Field.TLabel", font=(f, 9, "bold"), foreground=MUTED, background=PANEL_BG)
+    style.configure("Hint.TLabel", font=(f, 9), foreground=MUTED, background=PANEL_BG)
+    style.configure("Footer.TLabel", font=(f, 9), foreground=MUTED, background=PANEL_BG)
+
+    # Flat inputs: light gray fill, 1px light border, black border when focused.
+    # clam draws borders with three colors (bordercolor, lightcolor, darkcolor);
+    # making light/dark equal to the fill removes the 3D bevel.
+    style.configure("Flat.TEntry", fieldbackground=INPUT_BG, foreground=TEXT,
+                    bordercolor=INPUT_BORDER, lightcolor=INPUT_BG, darkcolor=INPUT_BG,
+                    insertcolor=BLACK, padding=(10, 8))
+    style.map("Flat.TEntry",
+              bordercolor=[("focus", BLACK)],
+              lightcolor=[("focus", INPUT_BG)],
+              fieldbackground=[("disabled", "#ececec")],
+              foreground=[("disabled", MUTED)])
+
+    # Buttons have NO ttk border (clam draws none with relief "flat" anyway).
+    # The 1px border is a tk.Frame around each button: see make_button.
+    # Primary: solid black, white text. Disabled: white with light gray text.
+    style.configure("Primary.TButton", font=(f, 11, "bold"), foreground=PANEL_BG, background=BLACK,
+                    bordercolor=BLACK, lightcolor=BLACK, darkcolor=BLACK,
+                    relief="flat", borderwidth=0, padding=(18, 10), focusthickness=0)
+    style.map("Primary.TButton",
+              background=[("disabled", PANEL_BG), ("pressed", "#333333"), ("active", "#222222")],
+              bordercolor=[("disabled", PANEL_BG), ("active", "#222222")],
+              lightcolor=[("disabled", PANEL_BG), ("active", "#222222")],
+              darkcolor=[("disabled", PANEL_BG), ("active", "#222222")],
+              foreground=[("disabled", DISABLED_TEXT)])
+
+    # Secondary: white with black text (its frame gives the black outline).
+    style.configure("Secondary.TButton", font=(f, 11, "bold"), foreground=BLACK, background=PANEL_BG,
+                    bordercolor=PANEL_BG, lightcolor=PANEL_BG, darkcolor=PANEL_BG,
+                    relief="flat", borderwidth=0, padding=(18, 10), focusthickness=0)
+    style.map("Secondary.TButton",
+              background=[("disabled", PANEL_BG), ("active", INPUT_BG)],
+              bordercolor=[("disabled", PANEL_BG), ("active", INPUT_BG)],
+              lightcolor=[("disabled", PANEL_BG), ("active", INPUT_BG)],
+              darkcolor=[("disabled", PANEL_BG), ("active", INPUT_BG)],
+              foreground=[("disabled", DISABLED_TEXT)])
+
+    # Thin scrollbar: no arrows, gray thumb on a white trough.
+    style.layout("Thin.Vertical.TScrollbar", [
+        ("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+            ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
+    style.configure("Thin.Vertical.TScrollbar", troughcolor=PANEL_BG, background="#cfcfcf",
+                    bordercolor=PANEL_BG, lightcolor="#cfcfcf", darkcolor="#cfcfcf",
+                    gripcount=0, arrowsize=6)
+
+
+def make_button(parent, text, style, command):
+    """A ttk button inside a 1px frame; the frame's color IS the border.
+    WHY: ttk theme borders are drawn differently per theme/platform; a frame
+    with 1px padding gives an exact 1px border we fully control.
+    Lay out the returned button with button.master (the frame)."""
+    border = tk.Frame(parent, bg=BLACK, padx=1, pady=1)
+    button = ttk.Button(border, text=text, style=style, command=command, takefocus=False)
+    button.pack(fill="both", expand=True)
+    return button
+
+
+def enable_button(button, enabled):
+    """Enable/disable a button and recolor its border frame to match:
+    black when enabled, light gray (#d0d0d0) when disabled."""
+    button.state(["!disabled"] if enabled else ["disabled"])
+    button.master.configure(bg=BLACK if enabled else INPUT_BORDER)
+
+
+def make_shadow_panel(root):
+    """The white panel with a 1px black border and a hard black shadow 6px
+    down-right of it. Returns the panel; put the window's content inside it."""
+    shadow = tk.Frame(root, bg=BLACK)
+    panel = tk.Frame(root, bg=PANEL_BG, highlightthickness=1,
+                     highlightbackground=BLACK, highlightcolor=BLACK)
+    panel.pack(fill="both", expand=True, padx=(28, 34), pady=(28, 34))
+
+    def place_shadow(event):
+        """Keep the shadow exactly 6px down-right of the panel, behind it."""
+        shadow.place(x=panel.winfo_x() + 6, y=panel.winfo_y() + 6, width=event.width, height=event.height)
+        shadow.lower(panel)
+
+    panel.bind("<Configure>", place_shadow)
+    return panel
+
+
+def make_header(panel, title):
+    """Big title, short thick black bar, subtitle, then a full-width hairline.
+    Returns the subtitle label so the caller can change its text later."""
+    header = ttk.Frame(panel, style="Panel.TFrame", padding=(32, 28, 32, 20))
+    header.pack(fill="x")
+    ttk.Label(header, text=title, style="Title.TLabel").pack(anchor="w")
+    tk.Frame(header, bg=BLACK, width=44, height=5).pack(anchor="w", pady=(12, 14))
+    subtitle = ttk.Label(header, style="Subtitle.TLabel")
+    subtitle.pack(anchor="w")
+    tk.Frame(panel, bg=HAIRLINE, height=1).pack(fill="x")
+    return subtitle
+
+
 class ChatApp:
     """The whole window. One class because Tkinter callbacks need shared state
     (widgets, the current SecureClient, the message rows)."""
@@ -91,73 +200,10 @@ class ChatApp:
         self.name_var = tk.StringVar(value=name)
         self.name_var.trace_add("write", lambda *_: self._update_subtitle())
 
-        self._build_styles()
+        apply_style(root, self.font)
         self._build_ui()
         self._set_state("idle")
         self.root.after(POLL_MS, self._poll_queue)
-
-    # ------------------------------------------------------------------ styling
-
-    def _build_styles(self):
-        """Replace ttk's native look with our own.
-        WHY "clam": macOS's native theme ignores colors on buttons; clam is a
-        plain theme where every color and border can be overridden."""
-        f = self.font
-        style = ttk.Style(self.root)
-        style.theme_use("clam")
-
-        style.configure(".", font=(f, 11), background=PANEL_BG, foreground=TEXT)
-        style.configure("Panel.TFrame", background=PANEL_BG)
-
-        style.configure("Title.TLabel", font=(f, 24, "bold"), foreground=BLACK, background=PANEL_BG)
-        style.configure("Subtitle.TLabel", font=(f, 11), foreground=MUTED, background=PANEL_BG)
-        style.configure("Field.TLabel", font=(f, 9, "bold"), foreground=MUTED, background=PANEL_BG)
-        style.configure("Hint.TLabel", font=(f, 9), foreground=MUTED, background=PANEL_BG)
-        style.configure("Footer.TLabel", font=(f, 9), foreground=MUTED, background=PANEL_BG)
-
-        # Flat inputs: light gray fill, 1px light border, black border when focused.
-        # clam draws borders with three colors (bordercolor, lightcolor, darkcolor);
-        # making light/dark equal to the fill removes the 3D bevel.
-        style.configure("Flat.TEntry", fieldbackground=INPUT_BG, foreground=TEXT,
-                        bordercolor=INPUT_BORDER, lightcolor=INPUT_BG, darkcolor=INPUT_BG,
-                        insertcolor=BLACK, padding=(10, 8))
-        style.map("Flat.TEntry",
-                  bordercolor=[("focus", BLACK)],
-                  lightcolor=[("focus", INPUT_BG)],
-                  fieldbackground=[("disabled", "#ececec")],
-                  foreground=[("disabled", MUTED)])
-
-        # Buttons have NO ttk border (clam draws none with relief "flat" anyway).
-        # The 1px border is a tk.Frame around each button: see _make_button.
-        # Primary: solid black, white text. Disabled: white with light gray text.
-        style.configure("Primary.TButton", font=(f, 11, "bold"), foreground=PANEL_BG, background=BLACK,
-                        bordercolor=BLACK, lightcolor=BLACK, darkcolor=BLACK,
-                        relief="flat", borderwidth=0, padding=(18, 10), focusthickness=0)
-        style.map("Primary.TButton",
-                  background=[("disabled", PANEL_BG), ("pressed", "#333333"), ("active", "#222222")],
-                  bordercolor=[("disabled", PANEL_BG), ("active", "#222222")],
-                  lightcolor=[("disabled", PANEL_BG), ("active", "#222222")],
-                  darkcolor=[("disabled", PANEL_BG), ("active", "#222222")],
-                  foreground=[("disabled", DISABLED_TEXT)])
-
-        # Secondary: white with black text (its frame gives the black outline).
-        style.configure("Secondary.TButton", font=(f, 11, "bold"), foreground=BLACK, background=PANEL_BG,
-                        bordercolor=PANEL_BG, lightcolor=PANEL_BG, darkcolor=PANEL_BG,
-                        relief="flat", borderwidth=0, padding=(18, 10), focusthickness=0)
-        style.map("Secondary.TButton",
-                  background=[("disabled", PANEL_BG), ("active", INPUT_BG)],
-                  bordercolor=[("disabled", PANEL_BG), ("active", INPUT_BG)],
-                  lightcolor=[("disabled", PANEL_BG), ("active", INPUT_BG)],
-                  darkcolor=[("disabled", PANEL_BG), ("active", INPUT_BG)],
-                  foreground=[("disabled", DISABLED_TEXT)])
-
-        # Thin scrollbar: no arrows, gray thumb on a white trough.
-        style.layout("Thin.Vertical.TScrollbar", [
-            ("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
-                ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
-        style.configure("Thin.Vertical.TScrollbar", troughcolor=PANEL_BG, background="#cfcfcf",
-                        bordercolor=PANEL_BG, lightcolor="#cfcfcf", darkcolor="#cfcfcf",
-                        gripcount=0, arrowsize=6)
 
     # ------------------------------------------------------------------ layout
 
@@ -170,22 +216,9 @@ class ChatApp:
         root.geometry("620x820")
         root.minsize(520, 640)
 
-        # Hard offset shadow: a black frame 6px down-right, drawn BEHIND the panel.
-        self.shadow = tk.Frame(root, bg=BLACK)
-        self.panel = tk.Frame(root, bg=PANEL_BG, highlightthickness=1,
-                              highlightbackground=BLACK, highlightcolor=BLACK)
-        self.panel.pack(fill="both", expand=True, padx=(28, 34), pady=(28, 34))
-        self.panel.bind("<Configure>", self._place_shadow)
-
-        # --- Header: title, short thick bar, subtitle
-        header = ttk.Frame(self.panel, style="Panel.TFrame", padding=(32, 28, 32, 20))
-        header.pack(fill="x")
-        ttk.Label(header, text="SECURE CHAT", style="Title.TLabel").pack(anchor="w")
-        tk.Frame(header, bg=BLACK, width=44, height=5).pack(anchor="w", pady=(12, 14))
-        self.subtitle = ttk.Label(header, style="Subtitle.TLabel")
-        self.subtitle.pack(anchor="w")
+        self.panel = make_shadow_panel(root)
+        self.subtitle = make_header(self.panel, "SECURE CHAT")
         self._update_subtitle()
-        tk.Frame(self.panel, bg=HAIRLINE, height=1).pack(fill="x")   # full-width hairline
 
         body = ttk.Frame(self.panel, style="Panel.TFrame", padding=(32, 22, 32, 18))
         body.pack(fill="both", expand=True)
@@ -210,9 +243,9 @@ class ChatApp:
         buttons.pack(fill="x", pady=(14, 0))
         buttons.columnconfigure(0, weight=1, uniform="b")
         buttons.columnconfigure(1, weight=1, uniform="b")
-        self.connect_btn = self._make_button(buttons, "CONNECT", "Primary.TButton", self.on_connect)
+        self.connect_btn = make_button(buttons, "CONNECT", "Primary.TButton", self.on_connect)
         self.connect_btn.master.grid(row=0, column=0, sticky="ew", padx=(0, 5))
-        self.disconnect_btn = self._make_button(buttons, "DISCONNECT", "Secondary.TButton", self.on_disconnect)
+        self.disconnect_btn = make_button(buttons, "DISCONNECT", "Secondary.TButton", self.on_disconnect)
         self.disconnect_btn.master.grid(row=0, column=1, sticky="ew", padx=(5, 0))
 
         # --- Message list: a Canvas that scrolls a Frame of message rows.
@@ -239,7 +272,7 @@ class ChatApp:
         self.msg_entry = ttk.Entry(send_row, style="Flat.TEntry", font=(f, 12))
         self.msg_entry.pack(side="left", fill="x", expand=True)
         self.msg_entry.bind("<Return>", lambda e: self.on_send())
-        self.send_btn = self._make_button(send_row, "SEND", "Primary.TButton", self.on_send)
+        self.send_btn = make_button(send_row, "SEND", "Primary.TButton", self.on_send)
         self.send_btn.master.pack(side="left", padx=(10, 0))
         ttk.Label(body, text="demo: /tamper /drop /dup /badseq <text>",
                   style="Hint.TLabel").pack(anchor="w", pady=(6, 0))
@@ -250,28 +283,6 @@ class ChatApp:
         self.divider.bind("<Configure>", self._draw_divider)
         self.footer = ttk.Label(body, style="Footer.TLabel", anchor="center")
         self.footer.pack(fill="x")
-
-    def _make_button(self, parent, text, style, command):
-        """A ttk button inside a 1px frame; the frame's color IS the border.
-        WHY: ttk theme borders are drawn differently per theme/platform; a frame
-        with 1px padding gives an exact 1px border we fully control.
-        Lay out the returned button with button.master (the frame)."""
-        border = tk.Frame(parent, bg=BLACK, padx=1, pady=1)
-        button = ttk.Button(border, text=text, style=style, command=command, takefocus=False)
-        button.pack(fill="both", expand=True)
-        return button
-
-    def _enable_button(self, button, enabled):
-        """Enable/disable a button and recolor its border frame to match:
-        black when enabled, light gray (#d0d0d0) when disabled."""
-        button.state(["!disabled"] if enabled else ["disabled"])
-        button.master.configure(bg=BLACK if enabled else INPUT_BORDER)
-
-    def _place_shadow(self, event):
-        """Keep the black shadow frame exactly 6px down-right of the panel, behind it."""
-        p = self.panel
-        self.shadow.place(x=p.winfo_x() + 6, y=p.winfo_y() + 6, width=event.width, height=event.height)
-        self.shadow.lower(p)
 
     def _draw_divider(self, event):
         """Redraw the dashed line at the current width (Tk has no dashed border)."""
@@ -301,10 +312,10 @@ class ChatApp:
         offline = state in ("idle", "disconnected")
         for entry in self.conn_entries:
             entry.state(["!disabled"] if offline else ["disabled"])
-        self._enable_button(self.connect_btn, offline)
+        enable_button(self.connect_btn, offline)
         self.connect_btn.configure(text="CONNECTING..." if state == "connecting" else "CONNECT")
-        self._enable_button(self.disconnect_btn, state == "connected")
-        self._enable_button(self.send_btn, state == "connected")
+        enable_button(self.disconnect_btn, state == "connected")
+        enable_button(self.send_btn, state == "connected")
         self.msg_entry.state(["!disabled"] if state == "connected" else ["disabled"])
         status = {"idle": "not connected", "connecting": "connecting...",
                   "connected": f"connected {detail}", "disconnected": "disconnected"}[state]
@@ -519,7 +530,13 @@ class ChatApp:
                 self._render_status(seq)
         elif kind == "failed" and row:
             self._render_status(seq, "failed")
-        elif kind == "info" and seq is None:
+        elif kind == "info" and seq is not None and row:
+            # Only "duplicate ACK": the server received this message twice (a late
+            # retransmission, or a REPLAY by the MITM proxy). Mark the row and say so.
+            if "dup ack" not in row["hex"].cget("text"):
+                row["hex"].configure(text=row["hex"].cget("text") + " · dup ack")
+            self._add_info_line(text, AMBER)
+        elif kind == "info":
             self._add_info_line(text)
         elif kind == "error":
             self._add_info_line(text, RED)

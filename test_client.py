@@ -6,7 +6,7 @@ client_gui.py will use the same SecureClient class.
 
 Run:   python test_client.py                         server on 127.0.0.1:5050
        python test_client.py --host 192.168.1.20     server on another laptop
-       python test_client.py --port 6060             go through the MITM proxy (later)
+       python test_client.py --port 6060             go through the MITM proxy
        python test_client.py --bad-handshake         send MSG instead of KEY_EXCHANGE
 
 Commands while chatting:

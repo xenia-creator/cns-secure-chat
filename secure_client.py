@@ -8,8 +8,8 @@ SecureClient does everything except the user interface:
   - a background RECEIVER thread that handles ACK / NACK / BYE
   - a background RETRANSMIT thread that resends messages with no ACK after 3 s
 
-The user interface (test_client.py now, client_gui.py later) only calls
-connect / send / close and gets told what happens through one callback:
+The user interfaces (test_client.py and client_gui.py) only call
+connect / send / close and get told what happens through one callback:
 
     on_event(kind, seq, text)
 
@@ -286,8 +286,11 @@ class SecureClient:
         with self.pending_lock:
             entry = self.pending.pop(seq, None)
         if entry is None:
-            # E.g. we retransmitted, and then both the old and new ACK came back.
-            self._emit("info", seq, f"duplicate ACK for seq={seq} ignored")
+            # The server got this message twice: e.g. we retransmitted and both
+            # copies arrived, or an attacker REPLAYED our packet. Either way it was
+            # delivered only once (server dedups by seq), so we just note it.
+            self._emit("info", seq, f"duplicate ACK for seq={seq} ignored "
+                                    "(server got this message twice: retransmission or replay)")
         else:
             self._emit("ack", seq, f"ACK seq={seq} verified (encrypted, aad ACK:{seq})")
 

@@ -260,6 +260,7 @@
 
     // ---------------------------------------------------------------- clients
 
+    // Redraw the "Connected clients" pane from the clients map (green dot = handshake done).
     function renderClients() {
       const list = document.getElementById("clients-list");
       list.replaceChildren();
@@ -388,6 +389,7 @@
       entry.detailRow.hidden = !entry.classList.contains("open");
     }
 
+    // Add one event as a table row (a <tbody>, so the row and its details stay together).
     function addEntry(ev) {
       const entry = el("tbody", "entry kind-" + ev.kind + (ev.retransmit ? " retransmit" : ""));
       entry.dataset.cat = categoryOf(ev) || "";
@@ -428,10 +430,12 @@
 
     // ---------------------------------------------------------------- filters
 
+    // True if this row should be visible under the selected filter chip.
     function matchesFilter(entry) {
       return activeFilter === "ALL" || entry.dataset.cat === activeFilter;
     }
 
+    // Show/hide every row for the selected chip, and highlight that chip.
     function applyFilter() {
       for (const entry of document.getElementById("log-table").tBodies) entry.hidden = !matchesFilter(entry);
       for (const chip of document.querySelectorAll(".chip")) {
@@ -439,12 +443,14 @@
       }
     }
 
+    // Write the per-category counters into the chips.
     function renderCounts() {
       for (const chip of document.querySelectorAll(".chip")) {
         chip.querySelector(".count").textContent = counts[chip.dataset.cat] || 0;
       }
     }
 
+    // Count one new event in ALL and in its own category.
     function countEvent(ev) {
       counts.ALL = (counts.ALL || 0) + 1;
       const cat = categoryOf(ev);
@@ -452,6 +458,7 @@
       renderCounts();
     }
 
+    // A chip was clicked: make it the active filter.
     document.getElementById("filters").addEventListener("click", (e) => {
       const chip = e.target.closest(".chip");
       if (!chip) return;
@@ -461,6 +468,8 @@
 
     // ---------------------------------------------------------------- feed
 
+    // Every WebSocket message lands here. A snapshot only updates the client list;
+    // a real event also becomes a table row and is counted.
     function handleEvent(ev) {
       if (ev.kind === "snapshot") {
         if (ev.server) document.getElementById("server-addr").textContent = ev.server;
@@ -482,6 +491,7 @@
       renderCounts();
     }
 
+    // The green "live" dot in the header: on while the WebSocket is open.
     function setLive(on) {
       document.getElementById("live-dot").classList.toggle("on", on);
       document.getElementById("live-text").textContent = on ? "live" : "reconnecting";
